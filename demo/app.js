@@ -1,0 +1,28 @@
+'use strict';
+const overview = async () => {
+  const o = await api('overview');
+  return h('div', { class: 'grid fill' }, o.versions.map((v) => panel(v.name, [h('div', { class: 'row' }, h('span', { class: 'num ' + (v.too_open ? 'critical' : 'ok'), css: { 'font-size': '2.6rem' }, text: v.too_open }), h('span', { text: 'actions allowed by mistake' })), h('p', { class: 'small muted', text: `${v.tests} tests with ${v.requests} requests in ${v.seconds} s. ${v.too_strict} refused by mistake.` }),
+    v.findings.length ? h('ul', { class: 'stack' }, v.findings.map((f) => h('li', { class: 'stack' }, h('div', { class: 'row' }, sev(f.severity), h('span', { class: 'small muted', text: `${f.harm}, ${f.cwe}` })), h('strong', { text: f.title }), h('div', { class: 'small muted', text: f.example })))) : h('p', { class: 'ok', text: 'Every person could do exactly what the policy allows.' }),
+    h('div', {}, h('a', { class: 'btn', href: '#matrix/' + v.id, text: 'See every test' }))], { cls: 'c4' })),
+    panel('The policy being tested', table(['Who is asking', ...o.actions], o.policy.map((p) => [p.who[0].toUpperCase() + p.who.slice(1), ...p.allowed.map((a) => h('span', { class: a ? 'ok' : 'muted', text: a ? 'Allowed' : 'Refused' }))])), { cls: 'c12', flush: true }));
+};
+const VERSIONS = { open: 'No checks', partial: 'Half repaired', checked: 'Fully checked' };
+const matrix = async (id) => {
+  const version = VERSIONS[id] ? id : 'open', g = await api('grid?version=' + version), box = h('div', { role: 'status' }, h('p', { class: 'muted', text: 'Choose a square to see the request and the proof.' }));
+  const name = (x) => (x ? g.people.find((p) => p.id === x).name : 'Not signed in'), acts = { read: 'Read', colour: 'Colour', grade: 'Grade', role: 'Role' };
+  const cell = (c) => { const wrong = c.allowed !== c.happened, label = `${name(c.who)}, ${acts[c.action]} on ${name(c.record)}: ${c.happened ? 'worked' : 'refused'}${wrong ? ', which is wrong' : ''}`;
+    return h('button', { 'aria-label': label, title: label, onclick: () => box.replaceChildren(h('div', { class: 'row' }, h('strong', { text: `${name(c.who)}, ${acts[c.action].toLowerCase()}, ${name(c.record)}` }), h('span', { class: wrong ? 'critical' : 'ok', text: wrong ? 'Wrong' : 'Right' })), h('p', { text: `Relationship: ${c.relation}. The policy says ${c.allowed ? 'allowed' : 'refused'}.` }), h('code', { text: c.proof })),
+      css: { width: '30px', height: '26px', border: `1px solid var(--${wrong ? 'critical' : c.happened ? 'ok' : 'edge'})`, background: wrong ? 'var(--critical)' : c.happened ? 'rgba(78,214,160,.25)' : 'transparent', color: wrong ? '#1a060a' : 'var(--muted)', cursor: 'pointer', padding: '0', 'font-size': '.75rem', 'font-weight': '700' }, text: wrong ? '!' : acts[c.action].slice(0, 2) }); };
+  const rows = [null, ...g.people.map((p) => p.id)].map((w) => [h('strong', { text: name(w) }), ...g.people.map((p) => h('div', { css: { display: 'flex', gap: '3px' } }, g.cells.filter((c) => c.who === w && c.record === p.id).map(cell)))]);
+  return [h('div', { class: 'row' }, Object.entries(VERSIONS).map(([k, t]) => h('a', { class: 'btn', href: '#matrix/' + k, 'aria-current': k === version ? 'true' : null, text: t })), !DEMO && h('button', { class: 'btn go', onclick: (e) => busy(e.currentTarget, async () => { await api('retest', { version }); await window.refresh(); }), text: 'Test again' })),
+    h('div', { class: 'grid' }, panel('Who tried what, on whose record', table(['Signed in as', ...g.people.map((p) => p.name)], rows), { cls: 'c12', flush: true }),
+      h('div', { class: 'c5 stack' }, panel('Proof', box), panel('Reading the squares', [h('p', { text: 'Re, Co, Gr and Ro are read, colour, grade and role. Green worked and was allowed. Empty was refused and should be. A red ! worked although the policy refuses it.' })])), panel('The rules in this version', h('pre', { css: { 'max-height': 'none' }, text: g.source }), { cls: 'c7' }))];
+};
+const hand = async () => {
+  if (DEMO) return panel('Send a request', h('p', { text: 'This page needs the running application. Start it on your computer to send your own requests to the practice portal.' }));
+  const g = await api('grid?version=open'), out = h('pre', { role: 'status', text: 'The answer appears here.' }), pick = (label, opts) => { const s = h('select', {}, opts.map(([v, t]) => h('option', { value: v, text: t }))); return [h('label', { class: 'stack' }, label, s), s]; };
+  const [a, version] = pick('Portal version', Object.entries(VERSIONS)), [b, who] = pick('Signed in as', [['nobody', 'Not signed in'], ...g.people.map((p) => [p.id, p.name])]), [c, act] = pick('Action', [['read', 'Read'], ['colour', 'Change colour to violet'], ['grade', 'Change grade to 100'], ['role', 'Change role to registrar']]);
+  const record = h('input', { type: 'text', inputmode: 'numeric', value: '102' }); who.value = '101';
+  return h('div', { class: 'grid' }, panel('Send a request', [a, b, h('label', { class: 'stack' }, 'Record number', record), c, h('button', { class: 'btn go', onclick: (e) => busy(e.currentTarget, async () => { const f = act.value, r = await api('send', { version: version.value, who: who.value, record: record.value.trim(), method: f === 'read' ? 'GET' : 'PUT', field: f, value: { colour: 'violet', grade: 100, role: 'registrar' }[f] }); out.textContent = `Status ${r.status}\n${JSON.stringify(r.answer, null, 2)}\n\nStored record afterwards\n${JSON.stringify(r.stored, null, 2)}`; }), text: 'Send' })], { cls: 'c4' }), panel('Answer', out, { cls: 'c8' }));
+};
+start('Turnstile', { overview: ['Overview', overview], matrix: ['Every test', matrix], request: ['Send a request', hand] });
